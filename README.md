@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="assets/banner.png" alt="Taskbar Radio – Webradio, Playlists, Wetter und Aktien als Chips in der Windows-Taskleiste" width="100%">
+</p>
+
 # taskbar-radio
 
 Webradio als Play/Pause-Button direkt in der Windows-Taskleiste – auf **jedem**
@@ -300,6 +304,7 @@ Datei.
 | `discord_presence.py` | Discord Rich Presence (Titel + Sender im Discord-Profil, eigener Thread) |
 | `stations.json` | Senderliste |
 | `make_icon.py` | erzeugt EXE-Icon und Discord-Bild (nur beim Bauen) |
+| `make_banner.py` | erzeugt das Bild oben in dieser README (`assets/banner.png`) |
 | `build.bat` | baut die EXE |
 | `radio_tray.py` | ältere Variante als Symbol im Infobereich (Rückfallebene) |
 
