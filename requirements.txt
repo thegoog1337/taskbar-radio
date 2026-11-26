@@ -1,0 +1,12 @@
+# Laufzeit
+Pillow>=10.0
+pywin32>=306
+python-vlc>=3.0
+pypresence>=4.3.0   # optional: Discord Rich Presence, faellt ohne Client-ID/Discord weg
+yt-dlp              # optional: YouTube-Playlist-Mixe; YouTube aendert sich oft - bei Problemen aktualisieren
+
+# nur fuer radio_tray.py (Variante im Infobereich)
+pystray>=0.19
+
+# nur zum Bauen der EXE (build.bat)
+pyinstaller>=6.0

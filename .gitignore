@@ -1,0 +1,17 @@
+# Build-Ergebnisse (build.bat erzeugt alles neu)
+build/
+dist/
+__pycache__/
+*.pyc
+*.spec
+
+# Persoenliche Daten - entstehen beim Benutzen neben der EXE bzw. dem Skript:
+# Einstellungen (Wetter-Ort, Aktien, Discord), Favoriten, Caches, Log
+settings.json
+playlist_cache.json
+playlist_edits.json
+*.tmp
+*.log
+
+# Lokale Werkzeug-Einstellungen
+.claude/

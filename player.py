@@ -1,0 +1,397 @@
+"""Audio-Backends fuer den Webradio-Tray.
+
+Zwei austauschbare Backends:
+
+* ``VlcPlayer``   - nutzt libvlc (VLC-Installation + ``python-vlc``).
+                    Kann Lautstaerke live setzen und liefert den ICY-Titel
+                    ("Jetzt laeuft ...") des Streams.
+* ``FfplayPlayer`` - startet ``ffplay`` als unsichtbaren Subprozess.
+                    Keine Metadaten, Lautstaerke nur per Neustart.
+
+``create_player()`` waehlt automatisch das beste verfuegbare Backend und
+umhuellt es mit ``MixAwarePlayer``, der zusaetzlich YouTube-Mixe abspielt
+(siehe ``youtube_mix``).
+"""
+
+from __future__ import annotations
+
+import os
+import shutil
+import subprocess
+import threading
+import urllib.request
+
+import youtube_mix
+
+# Verhindert, dass ffplay ein Konsolenfenster aufblitzen laesst.
+_CREATE_NO_WINDOW = 0x08000000
+
+# Uebliche VLC-Installationspfade unter Windows.
+_VLC_DIRS = (
+    r"C:\Program Files\VideoLAN\VLC",
+    r"C:\Program Files (x86)\VideoLAN\VLC",
+)
+
+
+class PlayerError(RuntimeError):
+    """Backend konnte nicht gestartet werden oder der Stream lief nicht an."""
+
+
+def resolve_playlist(url: str, timeout: float = 15.0) -> str:
+    """Loest .m3u/.pls-Playlists zur eigentlichen Stream-URL auf.
+
+    Viele Sender (z. B. sunshine live) liefern pro Abruf eine frische URL mit
+    zeitlich begrenztem Token - deshalb wird bei jedem Start neu aufgeloest und
+    nichts zwischengespeichert. VLC kann Playlists selbst, ffplay nicht.
+    """
+    if not url.lower().split("?")[0].endswith((".m3u", ".m3u8", ".pls")):
+        return url
+    if url.lower().split("?")[0].endswith(".m3u8"):
+        return url  # HLS - das ist bereits der Stream, keine Container-Playlist
+
+    try:
+        with urllib.request.urlopen(url, timeout=timeout) as response:
+            body = response.read().decode("utf-8", "replace")
+    except OSError as exc:
+        raise PlayerError(f"Playlist nicht abrufbar: {url} ({exc})") from exc
+
+    for raw in body.splitlines():
+        line = raw.strip()
+        if line.lower().startswith("file"):      # .pls: File1=http://...
+            _, _, line = line.partition("=")
+            line = line.strip()
+        if line.startswith(("http://", "https://")):
+            return line
+
+    raise PlayerError(f"Playlist enthaelt keine Stream-URL: {url}")
+
+
+class BasePlayer:
+    """Gemeinsame Schnittstelle aller Backends."""
+
+    name = "base"
+    supports_metadata = False
+    can_skip = False        # nur bei YouTube-Mixen: "Naechster Titel" moeglich
+    problem: str | None = None  # Klartext-Grund, wenn die Wiedergabe scheitert
+
+    def play(self, url: str) -> None:
+        raise NotImplementedError
+
+    def stop(self) -> None:
+        raise NotImplementedError
+
+    def set_volume(self, volume: int) -> None:
+        raise NotImplementedError
+
+    def now_playing(self) -> str | None:
+        """Aktueller Titel laut Stream-Metadaten, sonst ``None``."""
+        return None
+
+    def is_alive(self) -> bool:
+        """True, solange der Stream laeuft oder gerade puffert."""
+        return False
+
+    def release(self) -> None:
+        self.stop()
+
+
+# --------------------------------------------------------------------------- #
+# VLC
+# --------------------------------------------------------------------------- #
+
+def _register_vlc_paths() -> bool:
+    """Macht libvlc.dll fuer ``python-vlc`` auffindbar.
+
+    ``python-vlc`` sucht die DLL ueber die Registry; wenn VLC portabel oder
+    ohne Registry-Eintrag installiert ist, schlaegt das fehl. Wir setzen daher
+    die von python-vlc ausgewerteten Umgebungsvariablen selbst.
+    """
+    if os.environ.get("PYTHON_VLC_LIB_PATH"):
+        return True
+
+    for folder in _VLC_DIRS:
+        lib = os.path.join(folder, "libvlc.dll")
+        if os.path.isfile(lib):
+            os.environ["PYTHON_VLC_LIB_PATH"] = lib
+            os.environ["PYTHON_VLC_MODULE_PATH"] = os.path.join(folder, "plugins")
+            if hasattr(os, "add_dll_directory"):
+                try:
+                    os.add_dll_directory(folder)
+                except OSError:
+                    pass
+            return True
+    return False
+
+
+class VlcPlayer(BasePlayer):
+    name = "VLC"
+    supports_metadata = True
+
+    def __init__(self, network_caching_ms: int = 1500) -> None:
+        _register_vlc_paths()
+        import vlc  # noqa: PLC0415 - bewusst lazy, damit der Import-Fehler abfangbar bleibt
+
+        self._vlc = vlc
+        self._instance = vlc.Instance(
+            "--no-video",
+            "--quiet",
+            f"--network-caching={network_caching_ms}",
+        )
+        if self._instance is None:
+            raise PlayerError(
+                "libvlc liess sich nicht initialisieren. Passt die VLC-Architektur "
+                "(64-Bit) zur Python-Installation?"
+            )
+        self._player = self._instance.media_player_new()
+        self._lock = threading.Lock()
+        self._volume = 80
+
+    def play(self, url: str) -> None:
+        # VLCs MediaPlayer folgt .m3u/.pls nicht (das koennte nur ein
+        # MediaListPlayer) - deshalb loesen wir Playlists selbst auf.
+        stream_url = resolve_playlist(url)
+        with self._lock:
+            media = self._instance.media_new(stream_url)
+            self._player.set_media(media)
+            if self._player.play() == -1:
+                raise PlayerError(f"Stream konnte nicht gestartet werden: {url}")
+            # Direkt nach play() existiert das Audio-Output evtl. noch nicht;
+            # der Watchdog setzt die Lautstaerke daher zyklisch nach.
+            self._player.audio_set_volume(self._volume)
+
+    def stop(self) -> None:
+        with self._lock:
+            self._player.stop()
+
+    def set_volume(self, volume: int) -> None:
+        volume = max(0, min(100, int(volume)))
+        with self._lock:
+            self._volume = volume
+            self._player.audio_set_volume(volume)
+
+    def now_playing(self) -> str | None:
+        with self._lock:
+            media = self._player.get_media()
+            if media is None:
+                return None
+            mrl = media.get_mrl() or ""
+            for key in (self._vlc.Meta.NowPlaying, self._vlc.Meta.Title):
+                value = (media.get_meta(key) or "").strip()
+                # Ohne ICY-Metadaten setzt VLC den Dateinamen als Titel -
+                # "play.m3u" ist keine sinnvolle Anzeige.
+                if value and value not in mrl:
+                    return value
+        return None
+
+    def is_alive(self) -> bool:
+        states = self._vlc.State
+        with self._lock:
+            state = self._player.get_state()
+        return state in (
+            states.Opening,
+            states.Buffering,
+            states.Playing,
+            states.Paused,
+        )
+
+    def release(self) -> None:
+        self.stop()
+        with self._lock:
+            self._player.release()
+            self._instance.release()
+
+
+# --------------------------------------------------------------------------- #
+# ffplay
+# --------------------------------------------------------------------------- #
+
+class FfplayPlayer(BasePlayer):
+    name = "ffplay"
+    supports_metadata = False
+
+    def __init__(self, executable: str | None = None) -> None:
+        exe = executable or shutil.which("ffplay")
+        if not exe:
+            raise PlayerError("ffplay wurde nicht im PATH gefunden.")
+        self._exe = exe
+        self._proc: subprocess.Popen | None = None
+        self._url: str | None = None
+        self._volume = 80
+        self._lock = threading.Lock()
+
+    def _spawn(self, url: str) -> None:
+        self._proc = subprocess.Popen(
+            [
+                self._exe,
+                "-nodisp",           # kein Videofenster
+                "-autoexit",
+                "-loglevel", "quiet",
+                "-volume", str(self._volume),
+                url,
+            ],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            creationflags=_CREATE_NO_WINDOW,
+        )
+
+    def play(self, url: str) -> None:
+        self.stop()
+        stream_url = resolve_playlist(url)   # ffplay versteht keine .m3u/.pls
+        with self._lock:
+            self._url = url
+            try:
+                self._spawn(stream_url)
+            except OSError as exc:
+                raise PlayerError(f"ffplay liess sich nicht starten: {exc}") from exc
+
+    def stop(self) -> None:
+        with self._lock:
+            proc, self._proc = self._proc, None
+        if proc is None:
+            return
+        proc.terminate()
+        try:
+            proc.wait(timeout=3)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+
+    def set_volume(self, volume: int) -> None:
+        volume = max(0, min(100, int(volume)))
+        with self._lock:
+            if volume == self._volume:
+                return
+            self._volume = volume
+            url, running = self._url, self._proc is not None and self._proc.poll() is None
+        # ffplay kann die Lautstaerke nicht zur Laufzeit aendern -> Neustart.
+        if running and url:
+            self.play(url)
+
+    def is_alive(self) -> bool:
+        with self._lock:
+            return self._proc is not None and self._proc.poll() is None
+
+
+# --------------------------------------------------------------------------- #
+# YouTube-Mixe
+# --------------------------------------------------------------------------- #
+
+class MixAwarePlayer(BasePlayer):
+    """Spielt normale Sender ueber das Backend und YouTube-Mixe ueber die
+    ``MixEngine`` - mit derselben Schnittstelle, sodass die App den Unterschied
+    nicht kennen muss. Mixe erkennt er an der abgeleiteten ``yt-mix:``-URL."""
+
+    supports_metadata = True    # Mixe liefern Titel auch ueber ffplay
+
+    def __init__(self, backend: BasePlayer, playlist_cache=None, playlist_edits=None) -> None:
+        self._backend = backend
+        self._engine = youtube_mix.MixEngine(
+            backend, cache=youtube_mix.PlaylistCache(playlist_cache),
+            edits=youtube_mix.PlaylistEdits(playlist_edits),
+        )
+        self._mix = False
+
+    @property
+    def name(self) -> str:
+        return self._backend.name
+
+    @property
+    def can_skip(self) -> bool:
+        return self._mix and self._engine.can_skip
+
+    @property
+    def problem(self) -> str | None:
+        return self._engine.problem if self._mix else None
+
+    def play(self, url: str) -> None:
+        sources = youtube_mix.mix_sources(url)
+        if sources is None:
+            self._engine.stop()
+            self._mix = False
+            self._backend.play(url)
+        else:
+            self._mix = True
+            self._engine.start(sources)     # kehrt sofort zurueck, Laden laeuft im Hintergrund
+
+    def skip(self) -> None:
+        self._engine.skip()
+
+    @property
+    def can_go_back(self) -> bool:
+        return self._mix and self._engine.can_go_back
+
+    def previous(self) -> bool:
+        return self._mix and self._engine.previous()
+
+    # -- Favoriten / Entfernen (nur bei Playlists) ------------------------- #
+
+    def current_track(self):
+        return self._engine.current() if self._mix else None
+
+    def is_favorite(self, url: str) -> bool:
+        return self._engine.edits.is_favorite(url)
+
+    def favorite_count(self) -> int:
+        return len(self._engine.edits.favorites())
+
+    def favorite_current(self):
+        return self._engine.favorite_current() if self._mix else None
+
+    def remove_current(self):
+        return self._engine.remove_current() if self._mix else None
+
+    def stop(self) -> None:
+        self._engine.stop()
+        self._mix = False
+        self._backend.stop()
+
+    def set_volume(self, volume: int) -> None:
+        self._backend.set_volume(volume)
+
+    def now_playing(self) -> str | None:
+        return self._engine.now_playing() if self._mix else self._backend.now_playing()
+
+    def is_alive(self) -> bool:
+        return self._engine.is_alive() if self._mix else self._backend.is_alive()
+
+    def release(self) -> None:
+        self._engine.stop()
+        self._backend.release()
+
+
+# --------------------------------------------------------------------------- #
+# Auswahl
+# --------------------------------------------------------------------------- #
+
+def create_player(preferred: str = "auto", playlist_cache=None,
+                  playlist_edits=None) -> BasePlayer:
+    """Erzeugt das beste verfuegbare Backend (samt Mix-Unterstuetzung).
+
+    ``preferred`` ist ``"auto"``, ``"vlc"`` oder ``"ffplay"``. ``playlist_cache``
+    ist der Pfad der Datei, in der die Titellisten der YouTube-Playlists
+    zwischen den Starts aufgehoben werden (``None``: nur im Speicher),
+    ``playlist_edits`` die Datei mit Favoriten und entfernten Titeln.
+    """
+    preferred = (preferred or "auto").lower()
+    if preferred == "vlc":
+        order = ("vlc",)
+    elif preferred == "ffplay":
+        order = ("ffplay",)
+    else:
+        order = ("vlc", "ffplay")
+
+    factories = {"vlc": VlcPlayer, "ffplay": FfplayPlayer}
+    problems: list[str] = []
+
+    for key in order:
+        try:
+            return MixAwarePlayer(factories[key](), playlist_cache, playlist_edits)
+        except Exception as exc:  # ImportError, OSError, PlayerError ...
+            problems.append(f"{key}: {exc}")
+
+    raise PlayerError(
+        "Kein Audio-Backend verfuegbar.\n"
+        + "\n".join(problems)
+        + "\n\nAbhilfe: 'pip install python-vlc' (mit installiertem VLC) "
+        "oder ffmpeg/ffplay in den PATH legen."
+    )

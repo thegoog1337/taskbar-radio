@@ -1,0 +1,15 @@
+{
+  "_hinweis": "Reihenfolge = Reihenfolge im Menue. .m3u/.pls-Playlists sind erlaubt und werden bei jedem Start neu aufgeloest.",
+  "stations": [
+    { "name": "sunshine live - Trance",  "url": "https://stream.sunshine-live.de/trance/mp3-192/stream.sunshine-live.de/play.m3u" },
+    { "name": "sunshine live",           "url": "https://stream.sunshine-live.de/live/mp3-192/stream.sunshine-live.de/play.m3u" },
+    { "name": "sunshine live - House",   "url": "https://stream.sunshine-live.de/house/mp3-192/stream.sunshine-live.de/play.m3u" },
+    { "name": "sunshine live - Techno",  "url": "https://stream.sunshine-live.de/techno/mp3-192/stream.sunshine-live.de/play.m3u" },
+    { "name": "sunshine live - Classics","url": "https://stream.sunshine-live.de/classics/mp3-192/stream.sunshine-live.de/play.m3u" },
+    { "name": "Deutschlandfunk",         "url": "https://st01.sslstream.dlf.de/dlf/01/128/mp3/stream.mp3" },
+    { "name": "Deutschlandfunk Nova",    "url": "https://st03.sslstream.dlf.de/dlf/03/128/mp3/stream.mp3" },
+    { "name": "FluxFM",                  "url": "https://streams.fluxfm.de/live/mp3-320/streams.fluxfm.de/" },
+    { "name": "Radio Paradise (Main)",   "url": "https://stream.radioparadise.com/mp3-192" },
+    { "name": "SomaFM Groove Salad",     "url": "https://ice1.somafm.com/groovesalad-128-mp3" }
+  ]
+}

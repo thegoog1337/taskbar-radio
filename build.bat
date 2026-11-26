@@ -1,0 +1,39 @@
+@echo off
+rem Baut dist\TaskbarRadio.exe (eine einzelne Datei, ohne Konsolenfenster).
+cd /d "%~dp0"
+
+echo [1/2] Icon erzeugen ...
+python make_icon.py || goto :fehler
+
+echo [2/2] EXE bauen ...
+python -m PyInstaller --noconfirm --clean ^
+  --onefile ^
+  --windowed ^
+  --name TaskbarRadio ^
+  --icon assets\radio.ico ^
+  --add-data "stations.json;." ^
+  --hidden-import vlc ^
+  --hidden-import pypresence ^
+  --hidden-import yt_dlp ^
+  --exclude-module numpy ^
+  --exclude-module tkinter ^
+  --exclude-module matplotlib ^
+  --exclude-module scipy ^
+  --exclude-module pandas ^
+  --exclude-module PyQt5 ^
+  --exclude-module PySide2 ^
+  --exclude-module IPython ^
+  --exclude-module pytest ^
+  radio_taskbar.py || goto :fehler
+
+echo.
+echo Fertig: %~dp0dist\TaskbarRadio.exe
+echo stations.json wird beim ersten Start daneben angelegt.
+goto :ende
+
+:fehler
+echo.
+echo Build fehlgeschlagen.
+exit /b 1
+
+:ende
