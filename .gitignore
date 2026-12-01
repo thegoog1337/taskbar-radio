@@ -6,8 +6,9 @@ __pycache__/
 *.spec
 
 # Persoenliche Daten - entstehen beim Benutzen neben der EXE bzw. dem Skript:
-# Einstellungen (Wetter-Ort, Aktien, Discord), Favoriten, Caches, Log
+# Einstellungen (Wetter-Ort, Aktien, Discord), Senderliste, Favoriten, Caches, Log
 settings.json
+stations.json
 playlist_cache.json
 playlist_edits.json
 *.tmp

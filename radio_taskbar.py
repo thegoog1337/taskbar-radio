@@ -117,6 +117,9 @@ MIXED = -1
 MIXED_NAME = "Mixed"
 FAVORITES = -2
 FAVORITES_NAME = "Favoriten"
+# Noch kein Sender eingerichtet (frische Installation) - Platzhalter-Index.
+NO_STATION = -3
+NO_STATION_HINT = "Rechtsklick → Live Sender → Sender hinzufügen …"
 ID_ORDER_BASE = 300     # + Index in CHIP_ORDERS
 ID_STATION_BASE = 1000
 
@@ -183,6 +186,8 @@ class RadioTaskbar:
                 self.index = MIXED
             elif saved == FAVORITES_NAME and self.player.favorite_count():
                 self.index = FAVORITES
+        if self.index >= len(self.stations):
+            self.index = NO_STATION
 
         self.discord = discord_presence.DiscordPresence(
             settings.get("discord_client_id", ""),
@@ -508,6 +513,8 @@ class RadioTaskbar:
         return symbols[step % len(symbols)]
 
     def _status_text(self) -> str:
+        if not self.station["url"]:
+            return NO_STATION_HINT
         if not self.playing:
             return "Gestoppt"
         if self.status == "error":
@@ -660,9 +667,17 @@ class RadioTaskbar:
             return config.make_station(MIXED_NAME, sources=sources)
         if self.index == FAVORITES:
             return config.make_station(FAVORITES_NAME, sources=[youtube_mix.FAVORITES_SOURCE])
+        if not 0 <= self.index < len(self.stations):
+            return {"name": "Kein Sender", "url": ""}
         return self.stations[self.index]
 
     def start(self) -> None:
+        if not self.station["url"]:             # noch keine Sender eingerichtet
+            if self.playing:
+                self.stop()
+            self._flash("Noch keine Sender", NO_STATION_HINT)
+            self._after_state_change()
+            return
         self.playing = True
         self.track = None
         self._retry_at = None
@@ -1202,6 +1217,8 @@ class RadioTaskbar:
             )
             if index is None:
                 index = config.resolve_station_index(stations, previous["name"])
+            if index >= len(stations):
+                index = NO_STATION      # letzter Sender wurde entfernt
         self.index = index
         config.save_settings({"station": self.station["name"]})
 

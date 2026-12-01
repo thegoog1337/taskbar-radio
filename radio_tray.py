@@ -77,6 +77,8 @@ class RadioTray:
 
     @property
     def station(self) -> dict:
+        if not 0 <= self.index < len(self.stations):
+            return {"name": "Kein Sender", "url": ""}
         return self.stations[self.index]
 
     def save_settings(self) -> None:
@@ -91,6 +93,8 @@ class RadioTray:
     # ------------------------------------------------------------------ #
 
     def start(self) -> None:
+        if not self.station["url"]:     # noch keine Sender eingerichtet
+            return
         self.playing = True
         self.track = None
         self._retry_at = None

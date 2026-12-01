@@ -41,9 +41,11 @@ eingeblendet.
 dist\TaskbarRadio.exe
 ```
 
-Beim ersten Start legt die EXE eine `stations.json` neben sich an – die kann
-bearbeitet werden. Ebenso entsteht dort eine `settings.json` mit zuletzt
-gewähltem Sender, Lautstärke und Autostart-Einstellung.
+Die App bringt **keine Sender mit** – die Senderliste ist beim ersten Start
+leer. Sender und Playlists fügst du über das Rechtsklick-Menü hinzu (siehe
+„Sender anpassen" und „Playlists"); sie landen in einer `stations.json` neben
+der EXE. Ebenso entsteht dort eine `settings.json` mit zuletzt gewähltem
+Sender, Lautstärke und Autostart-Einstellung.
 
 Voraussetzung ist **VLC** (64-Bit, passend zur EXE). Ohne VLC greift die App auf
 `ffplay` aus FFmpeg im `PATH` zurück – dann allerdings ohne Titelanzeige, und
@@ -58,8 +60,8 @@ sonst hingen mehrere Buttons nebeneinander in der Taskleiste.
 `Win`+`R` → `shell:startup` → eine Verknüpfung auf `TaskbarRadio.exe` in den
 geöffneten Ordner legen.
 
-*„Beim Start automatisch abspielen"* ist voreingestellt: sunshine live Trance
-läuft direkt los. Abschalten lässt sich das im Rechtsklick-Menü.
+*„Beim Start automatisch abspielen"* ist voreingestellt: Der zuletzt gewählte
+Sender läuft direkt los. Abschalten lässt sich das im Rechtsklick-Menü.
 
 ## Sender anpassen
 
@@ -302,7 +304,7 @@ Datei.
 | `stocks_dialog.py` | Dialog „Aktien-Ticker“ (Ticker-Liste, Wechselintervall) |
 | `location_dialog.py` | Dialog „Wetter-Ort“ (Ortssuche) |
 | `discord_presence.py` | Discord Rich Presence (Titel + Sender im Discord-Profil, eigener Thread) |
-| `stations.json` | Senderliste |
+| `stations.json` | deine Senderliste (entsteht beim Benutzen, nicht im Repository) |
 | `make_icon.py` | erzeugt EXE-Icon und Discord-Bild (nur beim Bauen) |
 | `make_banner.py` | erzeugt das Bild oben in dieser README (`assets/banner.png`) |
 | `build.bat` | baut die EXE |

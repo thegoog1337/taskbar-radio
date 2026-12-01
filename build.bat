@@ -11,7 +11,6 @@ python -m PyInstaller --noconfirm --clean ^
   --windowed ^
   --name TaskbarRadio ^
   --icon assets\radio.ico ^
-  --add-data "stations.json;." ^
   --hidden-import vlc ^
   --hidden-import pypresence ^
   --hidden-import yt_dlp ^
@@ -28,7 +27,8 @@ python -m PyInstaller --noconfirm --clean ^
 
 echo.
 echo Fertig: %~dp0dist\TaskbarRadio.exe
-echo stations.json wird beim ersten Start daneben angelegt.
+echo Die Senderliste ist anfangs leer - stations.json entsteht neben der EXE,
+echo sobald der erste Sender hinzugefuegt wird.
 goto :ende
 
 :fehler

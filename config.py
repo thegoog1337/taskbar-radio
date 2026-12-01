@@ -40,9 +40,9 @@ PLAYLIST_CACHE_FILE = BASE_DIR / "playlist_cache.json"
 # Favoriten und aus Playlists entfernte Titel - von Hand editierbar.
 PLAYLIST_EDITS_FILE = BASE_DIR / "playlist_edits.json"
 
-# Ohne settings.json startet die App mit sunshine live Trance und spielt sofort.
+# Die App bringt keine Sender mit - die Liste entsteht ueber "Sender hinzufuegen".
 DEFAULT_SETTINGS = {
-    "station": "sunshine live - Trance",
+    "station": "",
     "volume": 80,
     "autoplay": True,
     "backend": "auto",
@@ -74,14 +74,6 @@ DEFAULT_SETTINGS = {
     "stocks_symbols": ["AAPL", "MSFT", "SAP.DE"],
     "stocks_interval": 8,
 }
-
-FALLBACK_STATIONS = [
-    {
-        "name": "sunshine live - Trance",
-        "url": "https://stream.sunshine-live.de/trance/mp3-192/stream.sunshine-live.de/play.m3u",
-    }
-]
-
 
 def _stations_path() -> Path:
     """Legt beim ersten EXE-Start eine editierbare Kopie neben der EXE an."""
@@ -127,7 +119,7 @@ def is_mix(station: dict) -> bool:
 
 
 def load_stations() -> list[dict]:
-    """Liest stations.json; faellt bei Fehlern auf Trance zurueck.
+    """Liest stations.json - fehlt sie, ist die Liste leer.
 
     Jeder Sender kann optional eine ``category`` tragen - die Menues gruppieren
     danach. Sender ohne Kategorie stehen direkt im Sender-Menue. Statt ``url``
@@ -137,10 +129,10 @@ def load_stations() -> list[dict]:
     try:
         data = json.loads(_stations_path().read_text(encoding="utf-8"))
     except FileNotFoundError:
-        return [dict(s) for s in FALLBACK_STATIONS]
+        return []
     except (OSError, json.JSONDecodeError) as exc:
-        print(f"stations.json unlesbar ({exc}) - nutze Standardsender.", file=sys.stderr)
-        return [dict(s) for s in FALLBACK_STATIONS]
+        print(f"stations.json unlesbar ({exc}) - starte ohne Sender.", file=sys.stderr)
+        return []
 
     stations = []
     for entry in data.get("stations", []):
@@ -157,7 +149,7 @@ def load_stations() -> list[dict]:
         if entry.get("url"):
             stations.append(make_station(str(entry["name"]), url=str(entry["url"]),
                                          category=category))
-    return stations or [dict(s) for s in FALLBACK_STATIONS]
+    return stations
 
 
 _STATIONS_HINT = (
