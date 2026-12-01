@@ -109,6 +109,7 @@ ID_FAVORITES = 17
 ID_FAVORITE_TRACK = 18
 ID_REMOVE_TRACK = 19
 ID_PREVIOUS_TRACK = 20
+ID_GET_YTDLP = 21
 
 # "Mixed" und "Favoriten" sind keine gespeicherten Eintraege: Mixed spielt
 # zufaellig aus allen Playlists, Favoriten aus der lokalen Favoritenliste.
@@ -1035,9 +1036,18 @@ class RadioTaskbar:
         Eintraege ohne Kategorie, dann ein Untermenue pro Kategorie, darunter
         Hinzufuegen und Verwalten."""
         menu = win32gui.CreatePopupMenu()
+        # Ohne yt-dlp lassen sich Playlists nicht abspielen: Eintraege
+        # ausgrauen und oben sagen, was fehlt.
+        disabled = win32con.MF_GRAYED if mixes and not youtube_mix.ytdlp_available() else 0
+        if disabled:
+            win32gui.AppendMenu(menu, win32con.MF_STRING | win32con.MF_GRAYED, 0,
+                                "yt-dlp.exe fehlt – Playlists sind aus")
+            win32gui.AppendMenu(menu, win32con.MF_STRING, ID_GET_YTDLP,
+                                "yt-dlp herunterladen …")
+            win32gui.AppendMenu(menu, win32con.MF_SEPARATOR, 0, "")
 
         def append(target: int, index: int, station: dict) -> None:
-            flags = win32con.MF_STRING
+            flags = win32con.MF_STRING | disabled
             if index == self.index:
                 flags |= win32con.MF_CHECKED
             win32gui.AppendMenu(target, flags, ID_STATION_BASE + index, station["name"])
@@ -1045,7 +1055,8 @@ class RadioTaskbar:
         items = [(i, s) for i, s in enumerate(self.stations) if config.is_mix(s) == mixes]
         if mixes:
             count = self.player.favorite_count()
-            flags = win32con.MF_STRING | (win32con.MF_CHECKED if self.index == FAVORITES else 0)
+            flags = (win32con.MF_STRING | disabled
+                     | (win32con.MF_CHECKED if self.index == FAVORITES else 0))
             if count:
                 label = f"{FAVORITES_NAME} ({count})"
             else:
@@ -1055,7 +1066,8 @@ class RadioTaskbar:
                 label = f"{FAVORITES_NAME} (leer{hint})"
             win32gui.AppendMenu(menu, flags, ID_FAVORITES, label)
             if len(items) > 1:
-                flags = win32con.MF_STRING | (win32con.MF_CHECKED if self.index == MIXED else 0)
+                flags = (win32con.MF_STRING | disabled
+                         | (win32con.MF_CHECKED if self.index == MIXED else 0))
                 win32gui.AppendMenu(menu, flags, ID_MIXED, "Mixed (alle Playlists)")
             win32gui.AppendMenu(menu, win32con.MF_SEPARATOR, 0, "")
         plain = [(i, s) for i, s in items if not s.get("category")]
@@ -1100,6 +1112,11 @@ class RadioTaskbar:
             self.select_station(MIXED)
         elif command == ID_FAVORITES:
             self.select_station(FAVORITES)
+        elif command == ID_GET_YTDLP:
+            try:
+                os.startfile(youtube_mix.YTDLP_DOWNLOAD)   # offizielle Release-Seite
+            except OSError as exc:
+                print(f"Browser nicht geoeffnet: {exc}", file=sys.stderr)
         elif command == ID_FAVORITE_TRACK:
             self._favorite_current()
         elif command == ID_REMOVE_TRACK:

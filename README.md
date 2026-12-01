@@ -167,9 +167,19 @@ ein Link der Form `watch?v=…&list=…` lädt die ganze Playlist. Private Playl
 und Titel, die eine Anmeldung verlangen (privat, Altersbeschränkung), lassen
 sich nicht abspielen und werden übersprungen. Die Auflösung übernimmt
 [yt-dlp](https://github.com/yt-dlp/yt-dlp), die Wiedergabe wie bei den
-Sendern VLC (bzw. ffplay). YouTube ändert seine Seiten oft – hört ein Mix
-irgendwann auf zu funktionieren, hilft meist `pip install -U yt-dlp` und
-`build.bat` (die EXE enthält yt-dlp in der Version vom Bauzeitpunkt).
+Sendern VLC (bzw. ffplay). **yt-dlp gehört nicht zur App** und muss separat
+vorhanden sein:
+
+* **EXE:** `yt-dlp.exe` von der
+  [offiziellen Release-Seite](https://github.com/yt-dlp/yt-dlp/releases/latest)
+  herunterladen und neben `TaskbarRadio.exe` legen (oder irgendwo in den
+  `PATH`). Das Rechtsklick-Menü bietet dafür „yt-dlp herunterladen …".
+* **Aus dem Quellcode:** `pip install yt-dlp` genügt.
+
+Fehlt yt-dlp, sind die Playlists im Menü ausgegraut; Sender, Wetter und Kurse
+laufen normal. YouTube ändert seine Seiten oft – hört ein Mix irgendwann auf
+zu funktionieren, hilft meist eine neue yt-dlp-Version (`yt-dlp.exe -U` bzw.
+`pip install -U yt-dlp`).
 
 **Sperre durch YouTube.** Bei sehr vielen Abrufen in kurzer Zeit verlangt
 YouTube vorübergehend eine Bot-Prüfung für die eigene IP-Adresse. Die
@@ -296,7 +306,7 @@ Datei.
 | `winui.py` | Win32-Schicht: Taskleisten-Geometrie, Layered Windows, Mausrad-Hook |
 | `button_render.py` | zeichnet Button und Sprechblase (keine Bilddateien nötig) |
 | `player.py` | Audio-Backends (VLC / ffplay) + Playlist-Auflösung |
-| `youtube_mix.py` | YouTube-Playlist-Mixe: Auflösung per yt-dlp, Zufallsreihenfolge, Titelwechsel |
+| `youtube_mix.py` | YouTube-Playlist-Mixe: Auflösung per yt-dlp (extern), Zufallsreihenfolge, Titelwechsel |
 | `config.py` | Senderliste und Einstellungen |
 | `station_editor.py` | Dialog „Sender verwalten" (Hinzufügen, Ändern, Kategorien) |
 | `weather.py` | Temperatur und Ortssuche über Open-Meteo (eigener Thread) |
@@ -347,10 +357,12 @@ Der Code dieses Projekts steht unter der [MIT-Lizenz](LICENSE).
 Die benutzten Bibliotheken gehören nicht zum Repository; sie werden über
 `requirements.txt` installiert und stehen unter ihren eigenen Lizenzen:
 Pillow (MIT-CMU), pywin32 (PSF), python-vlc (LGPL 2.1+), pypresence (MIT),
-yt-dlp (Unlicense), pystray (LGPLv3) und PyInstaller (GPL mit Ausnahme für
-gebaute Programme). VLC wird nicht mitgeliefert, sondern muss installiert
-sein. Eine mit `build.bat` gebaute EXE enthält diese Bibliotheken; wer sie
-weitergibt, legt die Lizenzhinweise bei.
+pystray (LGPLv3) und PyInstaller (GPL mit Ausnahme für gebaute Programme).
+VLC wird nicht mitgeliefert, sondern muss installiert sein. Eine mit
+`build.bat` gebaute EXE enthält diese Bibliotheken; wer sie weitergibt, legt
+die Lizenzhinweise bei. **yt-dlp** (Unlicense) ist bewusst nicht enthalten –
+weder im Repository noch in der EXE – und wird von jedem Nutzer selbst
+installiert.
 
 Wetterdaten: [Open-Meteo](https://open-meteo.com) (CC BY 4.0). Kurse: Yahoo
 Finance (inoffizielle Schnittstelle, nur für den privaten Gebrauch). YouTube-

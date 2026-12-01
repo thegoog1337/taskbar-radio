@@ -13,7 +13,7 @@ python -m PyInstaller --noconfirm --clean ^
   --icon assets\radio.ico ^
   --hidden-import vlc ^
   --hidden-import pypresence ^
-  --hidden-import yt_dlp ^
+  --exclude-module yt_dlp ^
   --exclude-module numpy ^
   --exclude-module tkinter ^
   --exclude-module matplotlib ^

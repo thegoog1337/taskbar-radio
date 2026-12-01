@@ -3,7 +3,7 @@ Pillow>=10.0
 pywin32>=306
 python-vlc>=3.0
 pypresence>=4.3.0   # optional: Discord Rich Presence, faellt ohne Client-ID/Discord weg
-yt-dlp              # optional: YouTube-Playlist-Mixe; YouTube aendert sich oft - bei Problemen aktualisieren
+yt-dlp              # optional: Playlists beim Start aus dem Quellcode (die EXE nutzt yt-dlp.exe)
 
 # nur fuer radio_tray.py (Variante im Infobereich)
 pystray>=0.19

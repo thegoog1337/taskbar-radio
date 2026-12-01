@@ -22,8 +22,10 @@ Intern bekommt jeder Mix eine abgeleitete URL (``yt-mix:<Link>\\n<Link>``).
 Sie dient nur als Identitaet und Abspielziel, damit der Rest der App Mixe wie
 jeden anderen Sender behandeln kann - gespeichert werden nur die ``sources``.
 
-``yt_dlp`` wird erst beim ersten Abspielen eines Mixes importiert: Der Start
-der App bleibt schnell, und fehlt das Paket, merkt man es nur bei Mixen.
+yt-dlp gehoert nicht zur App. Gestartet aus dem Quellcode nutzt sie das
+Python-Paket ``yt_dlp``, falls installiert; sonst - und immer in der EXE -
+ruft sie ein vorhandenes ``yt-dlp.exe`` auf (neben der EXE oder im PATH).
+Fehlt beides, sind Playlists abgeschaltet, alles andere laeuft normal.
 """
 
 from __future__ import annotations
@@ -31,10 +33,13 @@ from __future__ import annotations
 import json
 import os
 import random
+import shutil
+import subprocess
 import sys
 import threading
 import time
 from dataclasses import dataclass, field
+from functools import lru_cache
 from typing import Callable
 
 MIX_PREFIX = "yt-mix:"
@@ -48,6 +53,11 @@ BLOCK_COOLDOWN = 900.0      # ... und nach einer YouTube-Sperre deutlich laenger
 PROBLEM_BLOCKED = "YouTube blockiert gerade Abrufe – später erneut versuchen"
 PROBLEM_EMPTY = "Playlist leer oder nicht lesbar"
 PROBLEM_UNPLAYABLE = "Kein Titel der Playlist abspielbar"
+PROBLEM_NO_YTDLP = "yt-dlp.exe fehlt – neben die EXE legen (siehe README)"
+
+YTDLP_EXE = "yt-dlp.exe"
+YTDLP_DOWNLOAD = "https://github.com/yt-dlp/yt-dlp/releases/latest"
+_CREATE_NO_WINDOW = 0x08000000      # kein Konsolenfenster fuer yt-dlp.exe
 
 
 class _Empty(RuntimeError):
@@ -127,6 +137,82 @@ class _SilentLogger:
     def error(self, msg) -> None: ...
 
 
+def _app_dir() -> str:
+    """Ordner der EXE bzw. des Quellcodes - dort darf yt-dlp.exe liegen."""
+    if getattr(sys, "frozen", False):
+        return os.path.dirname(sys.executable)
+    return os.path.dirname(os.path.abspath(__file__))
+
+
+@lru_cache(maxsize=1)
+def _module():
+    """Das Python-Paket ``yt_dlp`` - nur beim Start aus dem Quellcode."""
+    if getattr(sys, "frozen", False):
+        return None
+    try:
+        import yt_dlp   # noqa: PLC0415 - optional, s. Modul-Docstring
+    except ImportError:
+        return None
+    return yt_dlp
+
+
+def ytdlp_executable() -> str | None:
+    """``yt-dlp.exe`` neben der App, sonst aus dem PATH - oder ``None``."""
+    local = os.path.join(_app_dir(), YTDLP_EXE)
+    if os.path.isfile(local):
+        return local
+    return shutil.which("yt-dlp")
+
+
+def ytdlp_available() -> bool:
+    return _module() is not None or ytdlp_executable() is not None
+
+
+def _extract(url: str, flat: bool) -> dict | None:
+    """Metadaten von yt-dlp - ueber das Paket oder ``yt-dlp.exe -J``.
+
+    ``flat``: Playlist nur auflisten statt jedes Video zu oeffnen. Sonst wird
+    das beste Audioformat gewaehlt; dessen direkte URL steht dann in ``url``.
+    """
+    module = _module()
+    if module is not None:
+        if flat:
+            options = _ydl_options(extract_flat="in_playlist", ignoreerrors=True)
+        else:
+            options = _ydl_options(format="bestaudio/best", noplaylist=True)
+        with module.YoutubeDL(options) as ydl:
+            return ydl.extract_info(url, download=False)
+
+    exe = ytdlp_executable()
+    if exe is None:
+        raise RuntimeError(PROBLEM_NO_YTDLP)
+    args = [exe, "-J", "--no-warnings", "--socket-timeout", "15", "--encoding", "utf-8"]
+    if flat:
+        args += ["--flat-playlist", "--ignore-errors"]
+    else:
+        args += ["-f", "bestaudio/best", "--no-playlist"]
+    args += ["--", url]
+    try:
+        done = subprocess.run(
+            args, capture_output=True, timeout=180 if flat else 60,
+            creationflags=_CREATE_NO_WINDOW,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise RuntimeError("yt-dlp antwortet nicht") from exc
+    output = done.stdout.decode("utf-8", "replace").strip()
+    info = json.loads(output.splitlines()[-1]) if output else None
+    # Bei Fehlern schreibt yt-dlp "null" (oder nichts) und die Meldung nach
+    # stderr. Bei Playlists ist ein Rueckgabecode != 0 mit Ergebnis normal
+    # (einzelne Titel defekt, --ignore-errors) - dann zaehlt das Ergebnis.
+    if not info or (done.returncode != 0 and not flat):
+        errors = [line for line in done.stderr.decode("utf-8", "replace").splitlines()
+                  if line.strip()]
+        # Die Meldung muss vollstaendig durch - u. a. erkennt _is_block daran
+        # die Bot-Pruefung von YouTube.
+        raise RuntimeError(errors[-1] if errors else f"yt-dlp beendet mit Code {done.returncode}")
+    return info
+
+
 def _ydl_options(**extra) -> dict:
     return {
         "quiet": True, "no_warnings": True, "noprogress": True,
@@ -150,12 +236,8 @@ def _track_from_entry(entry) -> Track | None:
 
 
 def _expand_one(source: str) -> list[Track]:
-    import yt_dlp   # noqa: PLC0415 - bewusst lazy, s. Modul-Docstring
-
     try:
-        options = _ydl_options(extract_flat="in_playlist", ignoreerrors=True)
-        with yt_dlp.YoutubeDL(options) as ydl:
-            info = ydl.extract_info(source, download=False)
+        info = _extract(source, flat=True)
     except Exception as exc:
         print(f"YouTube-Mix: {source} nicht lesbar ({exc})", file=sys.stderr)
         return []
@@ -381,11 +463,7 @@ def _display_title(info: dict) -> str:
 
 def resolve_track(track: Track) -> Resolved:
     """Holt die direkte Audio-URL eines Titels."""
-    import yt_dlp   # noqa: PLC0415
-
-    options = _ydl_options(format="bestaudio/best", noplaylist=True)
-    with yt_dlp.YoutubeDL(options) as ydl:
-        info = ydl.extract_info(track.url, download=False)
+    info = _extract(track.url, flat=False)
     stream = info.get("url") if info else None
     if not stream:
         raise RuntimeError("keine Audio-URL erhalten")
@@ -432,8 +510,10 @@ class MixEngine:
                  resolve: Callable = resolve_track, rng: random.Random | None = None,
                  poll: float = POLL_SECONDS, start_grace: float = START_GRACE,
                  cache: PlaylistCache | None = None,
-                 edits: PlaylistEdits | None = None) -> None:
+                 edits: PlaylistEdits | None = None,
+                 available: Callable[[], bool] = ytdlp_available) -> None:
         self._backend = backend
+        self._available = available
         self._expand_one = expand_one
         self._cache = cache or PlaylistCache()
         self.edits = edits or PlaylistEdits()
@@ -711,6 +791,11 @@ class MixEngine:
             print(f"YouTube-Mix: Auffrischen fehlgeschlagen ({exc})", file=sys.stderr)
 
     def _play_loop(self, session: _Session) -> None:
+        if not self._available():
+            print("YouTube-Mix: yt-dlp nicht gefunden - Playlists sind abgeschaltet",
+                  file=sys.stderr)
+            session.fail(PROBLEM_NO_YTDLP)
+            return
         began = time.monotonic()
         tracks, from_cache = self._load_tracks(session)
         session.tracks = tracks
