@@ -17,8 +17,12 @@ from __future__ import annotations
 
 import os
 import shutil
+import re
 import subprocess
+import sys
 import threading
+import time
+import urllib.parse
 import urllib.request
 
 import youtube_mix
@@ -123,6 +127,81 @@ def _register_vlc_paths() -> bool:
     return False
 
 
+ICY_POLL_SECONDS = 15.0     # so oft fragt der Titel-Notbehelf beim Sender nach
+ICY_FALLBACK_AFTER = 4.0    # so lange bekommt VLC Zeit, den Titel selbst zu liefern
+
+_STREAM_TITLE = re.compile(rb"StreamTitle='(.*?)';", re.S)
+
+
+def read_icy_title(url: str, timeout: float = 10.0) -> str | None:
+    """Liest einmal den ICY-Titel ("Jetzt laeuft") direkt aus dem Stream.
+
+    Holt dafuer nur den ersten Audio-Block samt Metadaten (bei 192 kbit/s
+    etwa 16 KB) und trennt die Verbindung wieder. ``None``, wenn der Sender
+    keine ICY-Metadaten schickt oder der Titel leer ist.
+    """
+    request = urllib.request.Request(
+        url, headers={"Icy-MetaData": "1", "User-Agent": "taskbar-radio"},
+    )
+    with urllib.request.urlopen(request, timeout=timeout) as response:
+        metaint = int(response.headers.get("icy-metaint") or 0)
+        if metaint <= 0:
+            return None
+        remaining = metaint
+        while remaining > 0:                # Audio vor dem Metadatenblock ueberspringen
+            chunk = response.read(min(remaining, 65536))
+            if not chunk:
+                return None
+            remaining -= len(chunk)
+        length = response.read(1)
+        if not length:
+            return None
+        block = response.read(length[0] * 16)
+    match = _STREAM_TITLE.search(block)
+    if not match:
+        return None
+    raw = match.group(1)
+    try:
+        title = raw.decode("utf-8")
+    except UnicodeDecodeError:
+        title = raw.decode("latin-1")
+    return title.strip() or None
+
+
+class _IcyTitlePoller:
+    """Fragt den ICY-Titel eines Streams regelmaessig selbst ab.
+
+    Notbehelf fuer Sender, bei denen VLC die Titel nicht auswertet (z. B. die
+    ORF-Streams): kurze Verbindung alle ``ICY_POLL_SECONDS``, also nur ein
+    Bruchteil der Datenmenge des eigentlichen Streams. Schickt der Sender gar
+    keine Metadaten, hoert der Thread von selbst auf.
+    """
+
+    def __init__(self, url: str) -> None:
+        self.url = url
+        self.title: str | None = None
+        self._stop = threading.Event()
+        threading.Thread(target=self._run, daemon=True, name="icy-title").start()
+
+    def stop(self) -> None:
+        self._stop.set()
+
+    def _run(self) -> None:
+        failures = 0
+        while not self._stop.is_set():
+            try:
+                title = read_icy_title(self.url)
+                failures = 0
+                if title is None and self.title is None:
+                    return              # Sender liefert keine Titel - nicht weiter fragen
+                self.title = title
+            except (OSError, ValueError) as exc:
+                failures += 1
+                if failures == 3:
+                    print(f"Titelabfrage fehlgeschlagen: {exc}", file=sys.stderr)
+            self._stop.wait(ICY_POLL_SECONDS)
+
+
 class VlcPlayer(BasePlayer):
     name = "VLC"
     supports_metadata = True
@@ -145,12 +224,23 @@ class VlcPlayer(BasePlayer):
         self._player = self._instance.media_player_new()
         self._lock = threading.Lock()
         self._volume = 80
+        self._stream_url: str | None = None     # aufgeloeste URL des laufenden Streams
+        self._started_at = 0.0
+        self._icy: _IcyTitlePoller | None = None
+
+    def _stop_icy(self) -> None:
+        if self._icy is not None:
+            self._icy.stop()
+            self._icy = None
 
     def play(self, url: str) -> None:
         # VLCs MediaPlayer folgt .m3u/.pls nicht (das koennte nur ein
         # MediaListPlayer) - deshalb loesen wir Playlists selbst auf.
         stream_url = resolve_playlist(url)
         with self._lock:
+            self._stop_icy()
+            self._stream_url = stream_url if stream_url.startswith(("http://", "https://")) else None
+            self._started_at = time.monotonic()
             media = self._instance.media_new(stream_url)
             self._player.set_media(media)
             if self._player.play() == -1:
@@ -161,6 +251,8 @@ class VlcPlayer(BasePlayer):
 
     def stop(self) -> None:
         with self._lock:
+            self._stop_icy()
+            self._stream_url = None
             self._player.stop()
 
     def set_volume(self, volume: int) -> None:
@@ -175,13 +267,21 @@ class VlcPlayer(BasePlayer):
             if media is None:
                 return None
             mrl = media.get_mrl() or ""
+            plain_mrl = urllib.parse.unquote(mrl)   # VLC kodiert z. B. "#" und ";" in der MRL
             for key in (self._vlc.Meta.NowPlaying, self._vlc.Meta.Title):
                 value = (media.get_meta(key) or "").strip()
                 # Ohne ICY-Metadaten setzt VLC den Dateinamen als Titel -
                 # "play.m3u" ist keine sinnvolle Anzeige.
-                if value and value not in mrl:
+                if value and value not in mrl and value not in plain_mrl:
+                    self._stop_icy()    # VLC liefert selbst - Notbehelf nicht noetig
                     return value
-        return None
+
+            # Manche Sender (z. B. ORF) senden Titel, die VLC nicht auswertet.
+            # Dann nach kurzer Wartezeit selbst nachfragen.
+            if (self._icy is None and self._stream_url
+                    and time.monotonic() - self._started_at > ICY_FALLBACK_AFTER):
+                self._icy = _IcyTitlePoller(self._stream_url)
+            return self._icy.title if self._icy is not None else None
 
     def is_alive(self) -> bool:
         states = self._vlc.State
