@@ -434,6 +434,9 @@ class MixAwarePlayer(BasePlayer):
     def favorite_count(self) -> int:
         return len(self._engine.edits.favorites())
 
+    def favorite_urls(self) -> list[str]:
+        return [track.url for track in self._engine.edits.favorites()]
+
     def favorite_current(self):
         return self._engine.favorite_current() if self._mix else None
 

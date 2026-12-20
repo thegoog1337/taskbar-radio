@@ -14,5 +14,12 @@ playlist_edits.json
 *.tmp
 *.log
 
+# Private Erweiterungen und ihre Daten - bleiben lokal
+youtube_likes.py
+PRIVAT-*.md
+client_secret*.json
+youtube_token.json
+youtube_likes.json
+
 # Lokale Werkzeug-Einstellungen
 .claude/

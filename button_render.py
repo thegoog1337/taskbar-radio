@@ -11,6 +11,7 @@ gestoppt -> Play-Dreieck, laeuft -> Pause-Balken.
 from __future__ import annotations
 
 import io
+import math
 from functools import lru_cache
 
 from PIL import Image, ImageDraw, ImageFont
@@ -94,12 +95,43 @@ def _volume(draw: ImageDraw.ImageDraw, size: int, volume: int, color) -> None:
         draw.rectangle([margin, bar_top, filled, bar_bottom], fill=color)
 
 
+_STAR = (255, 206, 64, 255)         # Favoriten-Stern
+_STAR_EDGE = (24, 24, 28, 230)      # dunkler Rand - lesbar auf heller und dunkler Leiste
+
+
+@lru_cache(maxsize=8)
+def _star(size: int) -> Image.Image:
+    """Gefuellter fuenfzackiger Stern mit dunklem Rand, ``size`` x ``size``."""
+    scale = 4
+    big = size * scale
+    image = Image.new("RGBA", (big, big), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(image)
+    cx = cy = big / 2
+    outer, inner = big * 0.48, big * 0.20
+
+    def points(r_outer: float, r_inner: float) -> list[tuple[float, float]]:
+        corners = []
+        for k in range(10):
+            radius = r_outer if k % 2 == 0 else r_inner
+            angle = math.pi / 2 + k * math.pi / 5       # Spitze nach oben
+            corners.append((cx + radius * math.cos(angle), cy - radius * math.sin(angle) + big * 0.03))
+        return corners
+
+    draw.polygon(points(outer, inner), fill=_STAR_EDGE)
+    edge = big * 0.10
+    draw.polygon(points(outer - edge, inner - edge * 0.45), fill=_STAR)
+    return image.resize((size, size), Image.LANCZOS)
+
+
 @lru_cache(maxsize=256)
-def render(state: str, hover: bool, volume: int | None, size: int) -> Image.Image:
+def render(state: str, hover: bool, volume: int | None, size: int,
+           favorite: bool = False) -> Image.Image:
     """Button-Bild fuer den aktuellen Zustand.
 
     ``volume`` ungleich ``None`` blendet statt des Symbols kurz die
     Lautstaerke ein (wird nach dem Scrollen wieder zurueckgesetzt).
+    ``favorite`` setzt oben rechts einen gelben Stern: Der laufende Titel ist
+    ein Favorit.
     """
     color = _COLORS.get(state, _COLORS["idle"])
     image = Image.new("RGBA", (size, size), (0, 0, 0, 0))
@@ -112,6 +144,9 @@ def render(state: str, hover: bool, volume: int | None, size: int) -> Image.Imag
         _pause(draw, size, color)
     else:
         _play(draw, size, color)
+    if favorite and volume is None:
+        star = _star(max(7, round(size * 0.36)))
+        image.alpha_composite(star, (size - star.width, 0))
     return image
 
 

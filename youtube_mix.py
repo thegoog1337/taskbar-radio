@@ -605,12 +605,13 @@ class MixEngine:
             return None
         return track, self.edits.add_favorite(track)
 
-    def remove_current(self) -> tuple[Track, bool] | None:
-        """Entfernt den laufenden Titel aus der laufenden Playlist und springt
-        zum naechsten. ``(Titel, war Favorit-Playlist)``.
+    def remove_current(self) -> tuple[Track, bool, bool] | None:
+        """Entfernt den laufenden Titel und springt zum naechsten.
 
-        Bei den Favoriten fliegt er aus der Favoritenliste, sonst wird er in
-        jedem Playlist-Link der Session ausgeblendet, der ihn enthaelt.
+        ``(Titel, lief die Favoriten-Playlist, war Favorit)``. Er wird in jedem
+        Playlist-Link der Session ausgeblendet, der ihn enthaelt; ist er ein
+        Favorit, fliegt er ausserdem aus den Favoriten - wer einen Titel nicht
+        mehr hoeren will, will ihn auch nicht als Favoriten behalten.
         """
         session = self._session
         track = self.current()
@@ -618,14 +619,13 @@ class MixEngine:
             return None
         favorites = FAVORITES_SOURCE in session.sources
         links = [s for s in session.sources if s != FAVORITES_SOURCE]
-        if favorites:
-            self.edits.remove_favorite(track.url)
+        was_favorite = self.edits.remove_favorite(track.url)
         owners = [s for s in links if any(t.url == track.url for t in self._cache.get(s) or [])]
         for source in owners or ([] if favorites else links):
             self.edits.hide(source, track)
         session.tracks[:] = self._merged(session)
         self.skip()
-        return track, favorites
+        return track, favorites, was_favorite
 
     # -- Zustand ---------------------------------------------------------- #
 

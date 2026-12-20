@@ -142,8 +142,9 @@ ist):
 Eine kurze Sprechblase über dem Radio-Button bestätigt beides; dieselben
 Befehle stehen auch im Rechtsklick-Menü. Die Favoriten sind eine eigene
 Playlist und stehen im Untermenü **Playlists** ganz oben. Entfernen wirkt auf
-die YouTube-Playlist, aus der der Titel stammt – auch in „Mixed" –, beim
-Abspielen der Favoriten nimmt es ihn aus den Favoriten. YouTube selbst bleibt
+die YouTube-Playlist, aus der der Titel stammt – auch in „Mixed". Ist der
+Titel ein Favorit (gelber Stern am Button), fliegt er dabei auch aus den
+Favoriten; beim Abspielen der Favoriten nimmt es ihn nur aus den Favoriten. YouTube selbst bleibt
 unverändert: Favoriten und entfernte Titel stehen in `playlist_edits.json`
 neben der EXE. Wer einen Titel versehentlich entfernt hat, löscht ihn dort
 aus dem Abschnitt `removed`. Die Kürzel lassen sich in `settings.json` ändern

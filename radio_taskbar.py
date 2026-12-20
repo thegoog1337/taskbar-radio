@@ -57,6 +57,10 @@ import stocks
 import stocks_dialog
 import weather
 import winui
+try:                        # private Erweiterung, nicht im Repository
+    import youtube_likes
+except ImportError:
+    youtube_likes = None
 import youtube_mix
 from player import PlayerError, create_player
 
@@ -64,6 +68,7 @@ SINGLE_INSTANCE_MUTEX = "Local\\taskbar-radio-single-instance"
 
 WM_APP_REFRESH = win32con.WM_APP + 1   # Watchdog: bitte neu zeichnen
 WM_APP_WHEEL = win32con.WM_APP + 2     # Hook: wparam 1 = lauter, 0 = leiser
+WM_APP_FLASH = win32con.WM_APP + 3     # Hintergrund-Thread: Sprechblase zeigen
 
 TIMER_ID = 1
 TIMER_MS = 250
@@ -110,6 +115,8 @@ ID_FAVORITE_TRACK = 18
 ID_REMOVE_TRACK = 19
 ID_PREVIOUS_TRACK = 20
 ID_GET_YTDLP = 21
+ID_YT_CONNECT = 22
+ID_YT_DISCONNECT = 23
 
 # "Mixed" und "Favoriten" sind keine gespeicherten Eintraege: Mixed spielt
 # zufaellig aus allen Playlists, Favoriten aus der lokalen Favoritenliste.
@@ -169,6 +176,18 @@ class _Button:
         return self.x, self.y, self.width, self.size
 
 
+class _NoLikes:
+    """Platzhalter, wenn die private Erweiterung ``youtube_likes`` fehlt."""
+
+    needs_initial_sync = False
+
+    def like(self, url: str) -> None: ...
+    def unlike(self, url: str) -> None: ...
+    def sync_all(self, urls) -> None: ...
+    def start(self) -> None: ...
+    def stop(self) -> None: ...
+
+
 class RadioTaskbar:
     def __init__(self) -> None:
         self.stations = config.load_stations()
@@ -226,6 +245,11 @@ class RadioTaskbar:
         self._hotkeys_on: set[int] = set()
         self._hotkeys_failed: set[int] = set()   # schon von einem anderen Programm belegt
         self._flash_until = 0.0                  # Bestaetigung (Favorit/Entfernt) sichtbar bis
+        self._flash_queue: list[tuple[str, str]] = []   # aus Hintergrund-Threads
+
+        # Optional: Favoriten als "Mag ich" auf YouTube (braucht client_secret.json)
+        self.likes = (youtube_likes.YouTubeLikes(config.BASE_DIR, on_event=self._post_flash)
+                      if youtube_likes is not None else _NoLikes())
 
         self.playing = False           # vom Nutzer gewuenschter Zustand
         self.status = "idle"           # tatsaechlicher Zustand fuers Symbol
@@ -273,6 +297,7 @@ class RadioTaskbar:
             win32con.WM_HOTKEY: self._on_hotkey,
             WM_APP_REFRESH: self._on_refresh_message,
             WM_APP_WHEEL: self._on_wheel_message,
+            WM_APP_FLASH: self._on_flash_message,
             self._taskbar_created: self._on_taskbar_created,
         }
         self._host_class = win32gui.RegisterClass(host)
@@ -468,7 +493,9 @@ class RadioTaskbar:
             image = self._faded(button.hwnd, image)
         else:
             overlay = self.volume if time.monotonic() < self._volume_until else None
-            image = button_render.render(self.status, hover, overlay, button.size)
+            image = button_render.render(
+                self.status, hover, overlay, button.size, self._current_is_favorite(),
+            )
         winui.paint_layered(button.hwnd, image)
 
     def _faded(self, hwnd: int, target: Image.Image) -> Image.Image:
@@ -578,6 +605,13 @@ class RadioTaskbar:
             self._copy_title()
             ctypes.windll.user32.EndMenu()   # pywin32 kennt EndMenu nicht
         return 0
+
+    def _current_is_favorite(self) -> bool:
+        """Laeuft gerade ein Titel, der in den Favoriten steht?"""
+        if not self.playing:
+            return False
+        track = self.player.current_track()
+        return track is not None and self.player.is_favorite(track.url)
 
     def _radio_button_near_cursor(self) -> _Button | None:
         """Der Radio-Button auf dem Monitor, auf dem gerade die Maus steht."""
@@ -844,17 +878,25 @@ class RadioTaskbar:
         if result is None:
             return
         track, added = result
+        if added:
+            self.likes.like(track.url)
         self._flash("Zu Favoriten hinzugefügt" if added else "Schon in den Favoriten", track.title)
+        self.redraw()       # Stern am Button sofort zeigen
 
     def _remove_current(self) -> None:
         result = self.player.remove_current()
         if result is None:
             return
-        track, from_favorites = result
-        self._flash(
-            "Aus den Favoriten entfernt" if from_favorites else "Aus der Playlist entfernt",
-            track.title,
-        )
+        track, in_favorites, was_favorite = result
+        if was_favorite:
+            self.likes.unlike(track.url)
+        if in_favorites:
+            message = "Aus den Favoriten entfernt"
+        elif was_favorite:
+            message = "Aus Playlist und Favoriten entfernt"
+        else:
+            message = "Aus der Playlist entfernt"
+        self._flash(message, track.title)
         self.track = None
         self._after_state_change()
 
@@ -865,6 +907,24 @@ class RadioTaskbar:
         if self._tooltip_visible:
             self._show_tooltip()
         return 0
+
+    def _post_flash(self, title: str, text: str) -> None:
+        """Von Hintergrund-Threads aufrufbar - gezeigt wird im Fenster-Thread."""
+        self._flash_queue.append((title, text))
+        if self.host:
+            winui.post(self.host, WM_APP_FLASH)
+
+    def _on_flash_message(self, hwnd, msg, wparam, lparam):
+        while self._flash_queue:
+            title, text = self._flash_queue.pop(0)
+            self._flash(title, text)
+        self._sync_likes_once()
+        return 0
+
+    def _sync_likes_once(self) -> None:
+        """Nach der ersten Anmeldung alle bisherigen Favoriten liken."""
+        if self.likes.needs_initial_sync:
+            self.likes.sync_all(self.player.favorite_urls())
 
     def _on_wheel_message(self, hwnd, msg, wparam, lparam):
         self.set_volume(self.volume + (VOLUME_STEP if wparam else -VOLUME_STEP))
@@ -944,8 +1004,12 @@ class RadioTaskbar:
                         menu, win32con.MF_STRING, ID_FAVORITE_TRACK,
                         "Zu Favoriten hinzufügen" + self._hotkey_hint(HOTKEY_FAVORITE),
                     )
-                label = ("Aus Favoriten entfernen" if self.index == FAVORITES
-                         else "Aus Playlist entfernen")
+                if self.index == FAVORITES:
+                    label = "Aus Favoriten entfernen"
+                elif self.player.is_favorite(current.url):
+                    label = "Aus Playlist und Favoriten entfernen"
+                else:
+                    label = "Aus Playlist entfernen"
                 win32gui.AppendMenu(
                     menu, win32con.MF_STRING, ID_REMOVE_TRACK,
                     label + self._hotkey_hint(HOTKEY_REMOVE),
@@ -996,6 +1060,23 @@ class RadioTaskbar:
         if not self._menu_handled:
             self._handle_command(command)
 
+    def _likes_menu(self, menu: int) -> None:
+        """Eintraege fuer "Favoriten als YouTube-Likes"."""
+        grayed = win32con.MF_STRING | win32con.MF_GRAYED
+        if not self.likes.configured:
+            win32gui.AppendMenu(menu, grayed, 0, "YouTube-Likes: client_secret*.json fehlt (README)")
+        elif self.likes.logging_in:
+            win32gui.AppendMenu(menu, grayed, 0, "YouTube-Anmeldung läuft im Browser …")
+        elif not self.likes.connected:
+            win32gui.AppendMenu(menu, win32con.MF_STRING, ID_YT_CONNECT, "Mit YouTube verbinden …")
+        else:
+            label = "Favoriten als YouTube-Likes"
+            if self.likes.pending_count:
+                label += f" ({self.likes.pending_count} ausstehend)"
+            win32gui.AppendMenu(menu, grayed | win32con.MF_CHECKED, 0, label)
+            win32gui.AppendMenu(menu, win32con.MF_STRING, ID_YT_DISCONNECT,
+                                "YouTube-Verbindung trennen")
+
     def _settings_menu(self) -> int:
         """Untermenue mit allen Ein/Aus-Optionen."""
         menu = win32gui.CreatePopupMenu()
@@ -1019,6 +1100,9 @@ class RadioTaskbar:
         option(ID_STOCKS, "Aktienkurse anzeigen", self.stocks_enabled)
         win32gui.AppendMenu(menu, win32con.MF_STRING, ID_STOCKS_TICKERS, "Aktien-Ticker ändern …")
         win32gui.AppendMenu(menu, win32con.MF_SEPARATOR, 0, "")
+        if youtube_likes is not None:
+            self._likes_menu(menu)
+            win32gui.AppendMenu(menu, win32con.MF_SEPARATOR, 0, "")
 
         orders = win32gui.CreatePopupMenu()
         for index, order in enumerate(CHIP_ORDERS):
@@ -1112,6 +1196,12 @@ class RadioTaskbar:
             self.select_station(MIXED)
         elif command == ID_FAVORITES:
             self.select_station(FAVORITES)
+        elif command == ID_YT_CONNECT:
+            self.likes.login()
+            self._flash("YouTube-Anmeldung", "Browser geöffnet – bei Google anmelden und erlauben")
+        elif command == ID_YT_DISCONNECT:
+            self.likes.disconnect()
+            self._flash("YouTube-Verbindung getrennt", "Favoriten werden nicht mehr geliked")
         elif command == ID_GET_YTDLP:
             try:
                 os.startfile(youtube_mix.YTDLP_DOWNLOAD)   # offizielle Release-Seite
@@ -1328,6 +1418,7 @@ class RadioTaskbar:
         self.discord.close()
         self.weather.stop()
         self.stocks.stop()
+        self.likes.stop()
 
         windows = [b.hwnd for b in self.buttons.values()] + [self.tooltip, self.host]
         self.buttons.clear()
@@ -1360,6 +1451,8 @@ class RadioTaskbar:
             self.weather.start()
         if self.stocks_enabled:
             self.stocks.start()
+        self.likes.start()          # holt offene Likes nach - tut nichts ohne client_secret.json
+        self._sync_likes_once()
 
         if self.autoplay:
             self.start()
