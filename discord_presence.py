@@ -66,6 +66,7 @@ class DiscordPresence:
         self._rpc = None
         self._sent: dict | None = None        # zuletzt erfolgreich gesendet
         self._last_attempt = 0.0
+        self._offline_logged = False          # "nicht verbunden" nur einmal ins Log
 
     @property
     def available(self) -> bool:
@@ -215,11 +216,19 @@ class DiscordPresence:
             )
             rpc.connect()
         except Exception as exc:
-            print(f"Discord RPC nicht verbunden: {exc}", file=sys.stderr)
+            # Laeuft Discord nicht, scheitert jeder Versuch (alle 15 s) - ins Log
+            # nur der erste, bis wieder eine Verbindung zustande kommt.
+            if not self._offline_logged:
+                print(f"Discord RPC nicht verbunden: {exc} - weitere Versuche "
+                      "laufen still im Hintergrund", file=sys.stderr)
+                self._offline_logged = True
             _shutdown(rpc)
             return False
         self._rpc = rpc
         self._sent = None          # frische Verbindung kennt noch nichts
+        if self._offline_logged:
+            print("Discord RPC verbunden", file=sys.stderr)
+            self._offline_logged = False
         return True
 
     def _drop(self, graceful: bool = False) -> None:
