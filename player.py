@@ -95,6 +95,14 @@ class BasePlayer:
         """True, solange der Stream laeuft oder gerade puffert."""
         return False
 
+    def audio_devices(self) -> list[tuple[str, str]] | None:
+        """Ausgabegeraete als ``(id, Name)`` - ``None``, wenn das Backend
+        keine Auswahl kann. Die Windows-Standardausgabe ist nicht enthalten."""
+        return None
+
+    def set_audio_device(self, device: str) -> None:
+        """Waehlt das Ausgabegeraet, ``""`` ist der Windows-Standard."""
+
     def release(self) -> None:
         self.stop()
 
@@ -227,6 +235,8 @@ class VlcPlayer(BasePlayer):
         self._stream_url: str | None = None     # aufgeloeste URL des laufenden Streams
         self._started_at = 0.0
         self._icy: _IcyTitlePoller | None = None
+        self._device = ""       # Ausgabegeraet (MMDevice-ID), "" = Windows-Standard
+        self._device_tries = 0  # Nachsetzversuche fuer das Geraet seit dem letzten Start
 
     def _stop_icy(self) -> None:
         if self._icy is not None:
@@ -245,6 +255,7 @@ class VlcPlayer(BasePlayer):
             self._player.set_media(media)
             if self._player.play() == -1:
                 raise PlayerError(f"Stream konnte nicht gestartet werden: {url}")
+            self._device_tries = 0      # das Geraet setzt _apply_device, sobald das Output steht
             # Direkt nach play() existiert das Audio-Output evtl. noch nicht;
             # der Watchdog setzt die Lautstaerke daher zyklisch nach.
             self._player.audio_set_volume(self._volume)
@@ -260,6 +271,50 @@ class VlcPlayer(BasePlayer):
         with self._lock:
             self._volume = volume
             self._player.audio_set_volume(volume)
+            self._apply_device()
+
+    def _apply_device(self) -> None:
+        """Setzt das gewaehlte Geraet, sobald das Audio-Output laeuft.
+
+        Vor dem Start oder direkt danach ignoriert VLC den Wunsch teils. Der
+        Watchdog ruft ``set_volume`` jede Sekunde auf - darueber wird hier
+        nachgesetzt, hoechstens ein paar Mal, falls das Geraet fehlt.
+        """
+        if not self._device or self._device_tries >= 3:
+            return
+        if self._player.get_state() != self._vlc.State.Playing:
+            return
+        if self._player.audio_output_device_get() == self._device:
+            return
+        self._device_tries += 1
+        self._player.audio_output_device_set(None, self._device)
+
+    def audio_devices(self) -> list[tuple[str, str]] | None:
+        vlc = self._vlc
+        devices: list[tuple[str, str]] = []
+        with self._lock:
+            head = vlc.libvlc_audio_output_device_list_get(self._instance, b"mmdevice")
+            node = head
+            while node:
+                entry = node.contents
+                device = (entry.device or b"").decode("utf-8", "replace")
+                name = (entry.description or b"").decode("utf-8", "replace")
+                if device:                  # "" ist der Standard - den bietet die App selbst an
+                    devices.append((device, name or device))
+                node = entry.next
+            if head:
+                vlc.libvlc_audio_output_device_list_release(head)
+        return devices
+
+    def set_audio_device(self, device: str) -> None:
+        with self._lock:
+            if device == self._device:
+                return
+            self._device = device
+            self._device_tries = 0
+            # Waehrend der Wiedergabe sofort umschalten, sonst sobald das Output steht.
+            if self._player.get_state() == self._vlc.State.Playing:
+                self._player.audio_output_device_set(None, device)
 
     def now_playing(self) -> str | None:
         with self._lock:
@@ -413,6 +468,9 @@ class MixAwarePlayer(BasePlayer):
             self._mix = True
             self._engine.start(sources)     # kehrt sofort zurueck, Laden laeuft im Hintergrund
 
+    def retry_now(self) -> None:
+        self._engine.retry_now()
+
     def skip(self) -> None:
         self._engine.skip()
 
@@ -450,6 +508,12 @@ class MixAwarePlayer(BasePlayer):
 
     def set_volume(self, volume: int) -> None:
         self._backend.set_volume(volume)
+
+    def audio_devices(self) -> list[tuple[str, str]] | None:
+        return self._backend.audio_devices()
+
+    def set_audio_device(self, device: str) -> None:
+        self._backend.set_audio_device(device)
 
     def now_playing(self) -> str | None:
         return self._engine.now_playing() if self._mix else self._backend.now_playing()

@@ -49,6 +49,8 @@ MAX_FAILURES = 8            # defekte Titel in Folge, bevor der Mix als gescheit
 START_GRACE = 12.0          # so lange darf ein Titel zum Anlaufen brauchen
 FAILURE_COOLDOWN = 20.0     # nach einem Scheitern wird ein neuer Start so lange ignoriert
 BLOCK_COOLDOWN = 900.0      # ... und nach einer YouTube-Sperre deutlich laenger
+BLOCK_TOLERANCE = 3         # so viele Bot-Pruefungen in Folge, bevor es als Sperre gilt
+BLOCK_RETRY_DELAY = 2.0     # kurze Pause vor dem naechsten Titel nach einer Bot-Pruefung
 
 PROBLEM_BLOCKED = "YouTube blockiert gerade Abrufe – später erneut versuchen"
 PROBLEM_EMPTY = "Playlist leer oder nicht lesbar"
@@ -541,6 +543,13 @@ class MixEngine:
             target=self._run, args=(session,), daemon=True, name="youtube-mix"
         ).start()
 
+    def retry_now(self) -> None:
+        """Hebt die Wartezeit nach einem Scheitern auf - fuer einen Klick auf
+        Play. Automatische Neustarts des Watchdogs warten weiter."""
+        with self._lock:
+            if self._session is not None and self._session.state == "failed":
+                self._session.retry_after = 0.0
+
     def stop(self) -> None:
         with self._lock:
             if self._session is not None:
@@ -729,6 +738,7 @@ class MixEngine:
         daher darf er ``order`` ohne Sperre veraendern.
         """
         error: Exception | None = None
+        blocks = 0
         for _ in range(MAX_FAILURES):
             if session.stop.is_set():
                 raise RuntimeError("beendet")
@@ -738,7 +748,15 @@ class MixEngine:
             except Exception as exc:
                 print(f"YouTube-Mix: {track.url} nicht abspielbar ({exc})", file=sys.stderr)
                 if _is_block(exc):
-                    raise Blocked(str(exc)) from exc
+                    # Einzelne Bot-Pruefungen sind oft Zufall - erst mehrere
+                    # in Folge gelten als Sperre.
+                    blocks += 1
+                    if blocks >= BLOCK_TOLERANCE:
+                        raise Blocked(str(exc)) from exc
+                    if session.stop.wait(BLOCK_RETRY_DELAY):
+                        raise RuntimeError("beendet")
+                else:
+                    blocks = 0
                 error = exc
         raise RuntimeError(f"{MAX_FAILURES} Titel in Folge nicht abspielbar") from error
 

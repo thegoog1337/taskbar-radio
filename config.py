@@ -46,6 +46,9 @@ DEFAULT_SETTINGS = {
     "volume": 80,
     "autoplay": True,
     "backend": "auto",
+    # Ausgabegeraet (Windows-Geraete-ID), "" = Windows-Standard. Am einfachsten
+    # ueber Rechtsklick -> Einstellungen -> Ausgabegeraet waehlen.
+    "audio_device": "",
     # Tastenkuerzel fuer "Naechster Titel" - gilt systemweit, aber nur solange
     # eine Playlist laeuft. Aufbau: ctrl/alt/shift/win + Taste, z. B.
     # "ctrl+alt+right"; leer = aus.

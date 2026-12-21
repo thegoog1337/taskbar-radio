@@ -129,6 +129,8 @@ FAVORITES_NAME = "Favoriten"
 NO_STATION = -3
 NO_STATION_HINT = "Rechtsklick → Live Sender → Sender hinzufügen …"
 ID_ORDER_BASE = 300     # + Index in CHIP_ORDERS
+ID_DEVICE_BASE = 400    # + 0 = Windows-Standard, + 1.. = Ausgabegeraete laut Menue
+ID_DEVICE_MAX = 64
 ID_STATION_BASE = 1000
 
 # Die Pills von links nach rechts - alle sechs Anordnungen stehen im Menue.
@@ -200,6 +202,12 @@ class RadioTaskbar:
             settings.get("backend", "auto"), config.PLAYLIST_CACHE_FILE,
             config.PLAYLIST_EDITS_FILE,
         )
+        # Ausgabegeraet: gespeichert wird die Windows-ID, der Name nur fuers
+        # Menue, falls das Geraet gerade nicht angeschlossen ist.
+        self.audio_device = str(settings.get("audio_device") or "")
+        self.audio_device_name = str(settings.get("audio_device_name") or "")
+        self._device_menu: list[tuple[str, str]] = []
+        self.player.set_audio_device(self.audio_device)
         saved = settings.get("station")
         if all(s["name"] != saved for s in self.stations):
             if saved == MIXED_NAME and self._playlists():
@@ -721,6 +729,9 @@ class RadioTaskbar:
         if self._play_started_at is None:
             self._play_started_at = time.time()
         self._track_started_at = time.time()
+        retry_now = getattr(self.player, "retry_now", None)
+        if retry_now is not None:
+            retry_now()     # ein Klick auf Play versucht es sofort neu, auch nach einer Sperre
         try:
             self.player.play(self.station["url"])
             self.player.set_volume(self.volume)
@@ -1077,6 +1088,44 @@ class RadioTaskbar:
             win32gui.AppendMenu(menu, win32con.MF_STRING, ID_YT_DISCONNECT,
                                 "YouTube-Verbindung trennen")
 
+    def _devices_menu(self) -> int | None:
+        """Untermenue mit den Ausgabegeraeten - ``None``, wenn das Backend
+        (ffplay) keine Auswahl kann. Die Liste wird bei jedem Oeffnen neu
+        gelesen, damit frisch angesteckte Geraete gleich auftauchen."""
+        try:
+            devices = self.player.audio_devices()
+        except Exception as exc:    # noqa: BLE001 - ein Menue darf daran nicht scheitern
+            print(f"Ausgabegeraete nicht lesbar: {exc}", file=sys.stderr)
+            return None
+        if devices is None:
+            return None
+        devices = sorted(devices, key=lambda d: d[1].lower())[:ID_DEVICE_MAX - 1]
+        if self.audio_device and all(d != self.audio_device for d, _ in devices):
+            name = self.audio_device_name or "Gewähltes Gerät"
+            devices.append((self.audio_device, f"{name} (nicht verbunden)"))
+        self._device_menu = [("", "Windows-Standard")] + devices
+        menu = win32gui.CreatePopupMenu()
+        for index, (device, name) in enumerate(self._device_menu):
+            flags = win32con.MF_STRING
+            if device == self.audio_device:
+                flags |= win32con.MF_CHECKED
+            win32gui.AppendMenu(menu, flags, ID_DEVICE_BASE + index, name.replace("&", "&&"))
+            if index == 0 and len(self._device_menu) > 1:
+                win32gui.AppendMenu(menu, win32con.MF_SEPARATOR, 0, "")
+        return menu
+
+    def _select_device(self, index: int) -> None:
+        if not 0 <= index < len(self._device_menu):
+            return
+        device, name = self._device_menu[index]
+        if name.endswith(" (nicht verbunden)"):
+            name = self.audio_device_name
+        self.audio_device = device
+        self.audio_device_name = name if device else ""
+        self.player.set_audio_device(device)
+        config.save_settings({"audio_device": device,
+                              "audio_device_name": self.audio_device_name})
+
     def _settings_menu(self) -> int:
         """Untermenue mit allen Ein/Aus-Optionen."""
         menu = win32gui.CreatePopupMenu()
@@ -1089,6 +1138,11 @@ class RadioTaskbar:
                 flags |= win32con.MF_GRAYED
             win32gui.AppendMenu(menu, flags, command, label)
 
+        devices = self._devices_menu()
+        if devices:
+            win32gui.AppendMenu(menu, win32con.MF_STRING | win32con.MF_POPUP, devices,
+                                "Ausgabegerät")
+            win32gui.AppendMenu(menu, win32con.MF_SEPARATOR, 0, "")
         option(ID_AUTOPLAY, "Beim Start automatisch abspielen", self.autoplay)
         if self.discord.available:
             option(ID_DISCORD_RPC, "Discord-Status anzeigen", self.discord_enabled)
@@ -1229,6 +1283,8 @@ class RadioTaskbar:
                 self.weather.start()
                 self.weather.refresh()
             self._sync_buttons()
+        elif ID_DEVICE_BASE <= command < ID_DEVICE_BASE + ID_DEVICE_MAX:
+            self._select_device(command - ID_DEVICE_BASE)
         elif ID_ORDER_BASE <= command < ID_ORDER_BASE + len(CHIP_ORDERS):
             self.chip_order = list(CHIP_ORDERS[command - ID_ORDER_BASE])
             config.save_settings({"chip_order": self.chip_order})

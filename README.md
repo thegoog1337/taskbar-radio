@@ -14,8 +14,13 @@ Icon-Trays.
   Hinzufügen und Verwalten), laufender Titel (Linksklick sucht ihn auf YouTube,
   Rechtsklick kopiert ihn in die Zwischenablage; nur sichtbar, solange ein Titel
   bekannt ist),
-  Einstellungen (Autostart, Discord, Temperatur, Wetter-Ort, Aktienkurse,
-  Ticker, Reihenfolge der Pills), Beenden
+  Einstellungen (Ausgabegerät, Autostart, Discord, Temperatur, Wetter-Ort,
+  Aktienkurse, Ticker, Reihenfolge der Pills), Beenden
+* **Ausgabegerät**: Rechtsklick → Einstellungen → „Ausgabegerät" listet alle
+  Lautsprecher, Kopfhörer und DACs. Die Wahl gilt sofort, auch mitten im Titel,
+  und bleibt gespeichert. „Windows-Standard" folgt dem Gerät, das in Windows
+  eingestellt ist. Ist das gewählte Gerät abgesteckt, spielt die App über den
+  Standard weiter. Geht nur mit VLC, nicht mit ffplay.
 * **Hovern** → Sprechblase mit Sender und laufendem Titel (ICY-Metadaten)
 * **Temperatur-Chip** daneben: aktuelle Temperatur in °C (siehe unten)
 * **Kurs-Chip** daneben: Aktienkurse in Euro, wechseln im Intervall (siehe unten)
